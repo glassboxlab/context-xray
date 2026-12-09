@@ -117,6 +117,12 @@ if (flags.cli) {
 
 const html = renderDashboardHtml(analyzed);
 const server = http.createServer((req, res) => {
+  // Only answer requests addressed to this machine by name, so a web page cannot read transcripts through DNS rebinding.
+  if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(req.headers.host || '')) {
+    res.writeHead(403, { 'Content-Type': 'text/plain' });
+    res.end('forbidden');
+    return;
+  }
   if (req.url === '/api/sessions') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify(analyzed));
