@@ -4,7 +4,7 @@
   "description": "Local flamegraph & token-burn profiler for Claude Code, Codex and Antigravity sessions. Zero dependencies, 100% local.",
   "type": "module",
   "bin": {
-    "context-xray": "./bin/context-xray.mjs"
+    "context-xray": "bin/context-xray.mjs"
   },
   "files": [
     "bin/",
