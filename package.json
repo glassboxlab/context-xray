@@ -1,0 +1,30 @@
+{
+  "name": "context-xray",
+  "version": "0.1.0",
+  "description": "Local flamegraph & token-burn profiler for Claude Code, Codex, Cursor, and Antigravity sessions. Zero dependencies, 100% local.",
+  "type": "module",
+  "bin": {
+    "context-xray": "./bin/context-xray.mjs"
+  },
+  "scripts": {
+    "start": "node ./bin/context-xray.mjs",
+    "demo": "node ./bin/context-xray.mjs --demo",
+    "test": "node --test test/*.test.mjs"
+  },
+  "keywords": [
+    "claude-code",
+    "codex",
+    "cursor",
+    "mcp",
+    "llm",
+    "tokens",
+    "profiler",
+    "flamegraph",
+    "ai-agents",
+    "developer-tools"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}
