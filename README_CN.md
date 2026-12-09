@@ -33,7 +33,7 @@ npx context-xray --file ~/.claude/projects/my-app/session.jsonl
 从源码运行：
 
 ```bash
-git clone https://github.com/glassbox-lab/context-xray.git
+git clone https://github.com/glassboxlab/context-xray.git
 cd context-xray
 npm run demo
 ```
