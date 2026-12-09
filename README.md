@@ -13,7 +13,7 @@
 ---
 
 <!-- Replace with your 15-second demo GIF recorded with demo-director! -->
-<!-- ![Context-Xray Demo](./assets/demo.gif) -->
+<p align="center"><img src="assets/demo.gif" alt="context-xray demo: flamegraph of a Claude Code session, click a block to inspect it" width="768"></p>
 
 ## Quick Start (30 seconds)
 

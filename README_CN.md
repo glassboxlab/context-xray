@@ -9,6 +9,9 @@
 > **100% 本地运行 · 零第三方依赖 · 秒开交互式 Token 火焰图与膨胀诊断**
 > 每次用 AI 写代码没聊几轮就触发上下文压缩、账单莫名飙升？一条命令直接把隐藏的 MCP Schema 膨胀、重复读文件、误读 `package-lock.json` 和冗长测试日志全扒出来。
 
+
+<p align="center"><img src="assets/demo.gif" alt="context-xray 演示：Claude Code 会话的 Token 火焰图，点击色块查看详情" width="768"></p>
+
 ---
 
 ## 30 秒极速上手
