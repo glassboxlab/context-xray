@@ -1,6 +1,6 @@
 # Context-Xray（上下文透视镜）
 
-**一键看清到底是谁吃光了你的 Claude Code / Codex / Cursor 上下文窗口和 Token 账单。**
+**一键看清到底是谁吃光了你的 Claude Code / Codex / Antigravity 上下文窗口和 Token 账单。**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-emerald.svg)](LICENSE)
 [![Zero Dependencies](https://img.shields.io/badge/依赖数-0-38bdf8.svg)](package.json)

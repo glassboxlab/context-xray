@@ -1,6 +1,6 @@
 # Context-Xray
 
-**See what is actually eating your Claude Code, Codex, Cursor, and Antigravity context window — and your API bill.**
+**See what is actually eating your Claude Code, Codex and Antigravity context window — and your API bill.**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-emerald.svg)](LICENSE)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-0-38bdf8.svg)](package.json)
