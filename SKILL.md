@@ -10,11 +10,11 @@ Use this skill whenever the user asks why a coding-agent session is slow, expens
 ## Workflow
 1. Run the zero-dependency CLI summary on local sessions:
    ```bash
-   npx github:glassboxlab/context-xray --cli
+   npx @glassboxlab/context-xray --cli
    ```
    Or target a specific transcript file:
    ```bash
-   npx github:glassboxlab/context-xray --file /path/to/transcript.jsonl --json
+   npx @glassboxlab/context-xray --file /path/to/transcript.jsonl --json
    ```
 2. Inspect the top `diagnostics` returned:
    - **MCP Schema Bloat:** Recommend disabling unused MCP servers in the workspace config.

@@ -28,14 +28,14 @@ if (flags.help) {
 context-xray — Local flamegraph & token-burn profiler for AI coding agents
 
 Usage:
-  npx context-xray                   Auto-scan ~/.claude, ~/.codex, ~/.gemini & open dashboard
-  npx context-xray --demo            Launch dashboard with realistic sample sessions
-  npx context-xray --file <path>     Inspect a specific JSONL session transcript
-  npx context-xray --cli             Print terminal summary (no browser server)
-  npx context-xray --json            Output full JSON analysis to stdout
-  npx context-xray --fix-ignore      Create/update .claudeignore & .cursorignore to block lockfiles/builds
-  npx context-xray --port 4319       Custom local port (default: 4319)
-  npx context-xray --no-open         Start server without auto-opening browser
+  npx @glassboxlab/context-xray                    Auto-scan ~/.claude, ~/.codex, ~/.gemini & open dashboard
+  npx @glassboxlab/context-xray --demo             Launch dashboard with realistic sample sessions
+  npx @glassboxlab/context-xray --file <path>      Inspect a specific JSONL session transcript
+  npx @glassboxlab/context-xray --cli              Print terminal summary (no browser server)
+  npx @glassboxlab/context-xray --json             Output full JSON analysis to stdout
+  npx @glassboxlab/context-xray --fix-ignore       Create/update .claudeignore & .cursorignore to block lockfiles/builds
+  npx @glassboxlab/context-xray --port 4319        Custom local port (default: 4319)
+  npx @glassboxlab/context-xray --no-open          Start server without auto-opening browser
 `);
   process.exit(0);
 }
