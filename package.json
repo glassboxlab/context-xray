@@ -1,5 +1,5 @@
 {
-  "name": "context-xray",
+  "name": "@glassboxlab/context-xray",
   "version": "0.1.0",
   "description": "Local flamegraph & token-burn profiler for Claude Code, Codex and Antigravity sessions. Zero dependencies, 100% local.",
   "type": "module",
@@ -32,5 +32,16 @@
   "license": "MIT",
   "engines": {
     "node": ">=18.0.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/glassboxlab/context-xray.git"
+  },
+  "homepage": "https://github.com/glassboxlab/context-xray#readme",
+  "bugs": {
+    "url": "https://github.com/glassboxlab/context-xray/issues"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }
