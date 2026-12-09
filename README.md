@@ -17,18 +17,20 @@
 
 ## Quick Start (30 seconds)
 
+Not yet published to npm (the npm name `context-xray` belongs to an unrelated package), so `npx` runs it straight from this GitHub repo:
+
 ```bash
 # Auto-scan your local Claude Code / Codex / Antigravity sessions & open dashboard
-npx context-xray
+npx github:glassboxlab/context-xray
 
 # Try it immediately with realistic sample sessions (no local logs needed)
-npx context-xray --demo
+npx github:glassboxlab/context-xray --demo
 
 # Terminal-only summary (great for SSH or CI)
-npx context-xray --cli
+npx github:glassboxlab/context-xray --cli
 
 # Inspect a specific JSONL transcript
-npx context-xray --file ~/.claude/projects/my-app/session.jsonl
+npx github:glassboxlab/context-xray --file ~/.claude/projects/my-app/session.jsonl
 ```
 
 Or run locally from source:

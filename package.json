@@ -6,6 +6,12 @@
   "bin": {
     "context-xray": "./bin/context-xray.mjs"
   },
+  "files": [
+    "bin/",
+    "src/",
+    "SKILL.md",
+    "README_CN.md"
+  ],
   "scripts": {
     "start": "node ./bin/context-xray.mjs",
     "demo": "node ./bin/context-xray.mjs --demo",

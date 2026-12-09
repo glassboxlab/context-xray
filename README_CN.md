@@ -16,18 +16,20 @@
 
 ## 30 秒极速上手
 
+尚未发布到 npm（npm 上的 `context-xray` 是另一个无关的包），所以 `npx` 直接从本 GitHub 仓库运行：
+
 ```bash
 # 自动扫描本机 Claude Code / Codex / Antigravity 会话日志并打开看板
-npx context-xray
+npx github:glassboxlab/context-xray
 
 # 无需本地日志，直接体验内置演示数据
-npx context-xray --demo
+npx github:glassboxlab/context-xray --demo
 
 # 纯终端输出摘要（适合 SSH 或脚本）
-npx context-xray --cli
+npx github:glassboxlab/context-xray --cli
 
 # 指定分析单个 JSONL 日志文件
-npx context-xray --file ~/.claude/projects/my-app/session.jsonl
+npx github:glassboxlab/context-xray --file ~/.claude/projects/my-app/session.jsonl
 ```
 
 从源码运行：

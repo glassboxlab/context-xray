@@ -73,7 +73,7 @@ let rawSessions = [];
 if (flags.demo) {
   rawSessions = buildDemoSessions();
 } else if (flags.file) {
-  if (!fs.existsSync(flags.file)) {
+  if (!fs.existsSync(flags.file) || !fs.statSync(flags.file).isFile()) {
     console.error(`Error: File not found: ${flags.file}`);
     process.exit(1);
   }
@@ -124,6 +124,15 @@ const server = http.createServer((req, res) => {
   }
   res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
   res.end(html);
+});
+
+server.on('error', (err) => {
+  if (err.code === 'EADDRINUSE') {
+    console.error(`Error: port ${flags.port} is already in use. Try --port <another port>.`);
+  } else {
+    console.error(`Error: ${err.message}`);
+  }
+  process.exit(1);
 });
 
 server.listen(flags.port, '127.0.0.1', () => {
