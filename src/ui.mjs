@@ -1,11 +1,23 @@
-import { CATEGORY_META, MODEL_PRICING } from './analyzer.mjs';
+import { CATEGORY_META } from './analyzer.mjs';
+import { MODEL_PRICING } from './pricing.mjs';
 
-export function renderDashboardHtml(initialPayload) {
-  const safeJson = JSON.stringify({
-    sessions: initialPayload,
-    categories: CATEGORY_META,
-    pricing: MODEL_PRICING,
-  }).replace(/</g, '\\u003c');
+// The dashboard needs only these event fields; leaving out the rest keeps the page small.
+const EVENT_FIELDS = ['turn', 'category', 'label', 'tokens', 'snippet', 'fileRef', 'carriedCalls', 'resentTokens', 'measured'];
+
+/**
+ * Renders the single-page dashboard. All data is embedded in the page, so it
+ * works offline and makes no requests. `<` and line separators are escaped so
+ * transcript text cannot close the script tag or break the script.
+ */
+export function renderDashboardHtml(reports) {
+  const sessions = reports.map((s) => ({
+    ...s,
+    events: s.events.map((e) => Object.fromEntries(EVENT_FIELDS.filter((k) => e[k] !== undefined).map((k) => [k, e[k]]))),
+  }));
+  const safeJson = JSON.stringify({ sessions, categories: CATEGORY_META, pricing: MODEL_PRICING })
+    .replace(/</g, '\\u003c')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -318,6 +330,24 @@ export function renderDashboardHtml(initialPayload) {
       .kpi-grid { grid-template-columns: repeat(2, 1fr); }
       .two-col { grid-template-columns: 1fr; }
     }
+    .diag-item.info { border-left-color: var(--accent); }
+    .diag-detail { font-size: 12px; color: #cbd5e1; line-height: 1.45; margin-bottom: 5px; }
+    .tag {
+      display: inline-block;
+      font-size: 10px;
+      font-weight: 600;
+      padding: 1px 6px;
+      border-radius: 999px;
+      vertical-align: middle;
+      margin-left: 6px;
+      font-family: var(--sans);
+      letter-spacing: 0;
+    }
+    .tag.measured { background: #064e3b; color: #6ee7b7; }
+    .tag.estimated { background: #3f2d0c; color: #fcd34d; }
+    .note { font-size: 12px; color: var(--muted); margin-top: 8px; }
+    footer { font-size: 12px; color: var(--muted); line-height: 1.5; margin-top: 8px; }
+    code { font-family: var(--mono); font-size: 11.5px; background: #0b1220; padding: 1px 4px; border-radius: 4px; }
   </style>
 </head>
 <body>
@@ -333,7 +363,7 @@ export function renderDashboardHtml(initialPayload) {
         <div class="path-line" id="sessionPath"></div>
       </div>
       <div class="controls">
-        <select id="pricingSelect"></select>
+        <select id="pricingSelect" title="Price this session as another model"></select>
         <button class="primary" id="exportBtn">Copy Markdown Report</button>
       </div>
     </header>
@@ -348,12 +378,13 @@ export function renderDashboardHtml(initialPayload) {
       <div class="flame-bar" id="flameBar"></div>
       <div class="legend" id="legend"></div>
       <div class="flame-events" id="flameEvents"></div>
+      <div class="note" id="flameNote"></div>
       <div class="inspector" id="inspector"></div>
     </section>
 
     <section class="two-col">
       <div class="card">
-        <div class="card-title"><span>Turn-by-Turn Context Growth</span></div>
+        <div class="card-title"><span id="timelineTitle">Turn-by-Turn Context Growth</span></div>
         <div id="timelineChart"></div>
       </div>
       <div class="card">
@@ -366,54 +397,77 @@ export function renderDashboardHtml(initialPayload) {
       <div class="card-title"><span>Top Token Hogs</span></div>
       <table>
         <thead>
-          <tr><th>Turn</th><th>Category</th><th>Item</th><th style="text-align:right">Tokens</th><th style="text-align:right">Share</th></tr>
+          <tr><th>Turn</th><th>Category</th><th>Item</th><th style="text-align:right">Tokens</th><th style="text-align:right">Re-sent</th><th style="text-align:right">Share</th></tr>
         </thead>
         <tbody id="hogsTable"></tbody>
       </table>
     </section>
+
+    <footer>
+      <span class="tag measured">measured</span> numbers come from the usage records your agent wrote (tokens per API call, cache reads and writes).
+      <span class="tag estimated">estimated</span> numbers are counted from transcript text at about 4 characters per token.
+      "Re-sent" is an item's size times the number of later API calls that carried it. Costs use list prices.
+    </footer>
   </main>
 
   <script>
     const DATA = ${safeJson};
+    const MAX_BLOCKS = 300;
     let activeIdx = 0;
-    let selectedPricing = null;
+    let selectedPricing = '';
     let activeCatFilter = 'all';
 
-    const fmt = (n) => Number(n || 0).toLocaleString('en-US');
+    const fmt = (n) => Math.round(Number(n || 0)).toLocaleString('en-US');
+    const usd = (n) => n == null ? 'n/a' : n >= 100 ? '$' + Math.round(n) : n >= 0.995 ? '$' + n.toFixed(2) : '$' + n.toFixed(3);
     const gradeColor = (g) => g === 'A' ? '#10b981' : g === 'B' ? '#38bdf8' : g === 'C' ? '#f59e0b' : '#ef4444';
+    const tag = (measured) => measured ? '<span class="tag measured">measured</span>' : '<span class="tag estimated">estimated</span>';
 
-    function calcCost(s, pKey) {
-      const p = DATA.pricing[pKey] || DATA.pricing['claude-sonnet-4-6'];
-      const cost = (s.billedInputTokens / 1e6) * p.inputPer1M + (s.billedOutputTokens / 1e6) * p.outputPer1M;
-      const save = cost * (s.wastePct / 100);
-      return { cost: cost.toFixed(2), save: save.toFixed(2) };
+    function escapeHtml(s) {
+      return String(s ?? '').replace(/[&<>"']/g, (m) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));
+    }
+    // Fix texts mark commands with backticks; show them as code.
+    const richText = (s) => escapeHtml(s).replace(/\`([^\`]+)\`/g, '<code>$1</code>');
+
+    // Cost and savings at the selected pricing row ('' = the model each call used).
+    function costFor(s) {
+      if (!selectedPricing) return { cost: s.estimatedCostUsd, save: s.potentialSavingsUsd, diag: (d) => d.savingsUsd };
+      const p = DATA.pricing[selectedPricing];
+      const u = s.usage;
+      const w1h = Math.min(u.cacheWrite1hTokens || 0, u.cacheWriteTokens);
+      const cost = (u.inputTokens * p.inputPer1M + (u.cacheWriteTokens - w1h) * p.inputPer1M * 1.25 + w1h * p.inputPer1M * 2
+        + u.cacheReadTokens * p.cacheReadPer1M + u.outputTokens * p.outputPer1M) / 1e6;
+      const diag = (d) => d.savingsUsd == null ? null : (d.wastedTokens * p.inputPer1M * 1.25 + d.resentTokens * p.cacheReadPer1M) / 1e6;
+      const save = Math.min(cost, s.diagnostics.reduce((a, d) => a + (diag(d) || 0), 0));
+      return { cost, save, diag };
     }
 
     function renderSidebar() {
       const el = document.getElementById('sessionList');
       el.innerHTML = DATA.sessions.map((s, idx) => \`
-        <div class="session-item \${idx === activeIdx ? 'active' : ''}" data-idx="\${idx}">
+        <div class="session-item \${idx === activeIdx ? 'active' : ''}" data-idx="\${idx}" title="\${escapeHtml(s.filePath)}">
           <div class="session-name">\${escapeHtml(s.name)}</div>
           <div class="session-meta">
-            <span class="badge">\${escapeHtml(s.source)}</span>
-            <span>\${fmt(s.totalTokens)} tok</span>
-            <span class="grade-pill" style="background:\${gradeColor(s.grade)}22;color:\${gradeColor(s.grade)}">\${s.grade}</span>
+            <span class="badge">\${escapeHtml(s.project || s.source)}</span>
+            <span>\${fmt(s.peakContextTokens || s.totalTokens)} tok</span>
+            <span class="grade-pill" style="background:\${gradeColor(s.grade)}22;color:\${gradeColor(s.grade)}">\${escapeHtml(s.grade)}</span>
           </div>
         </div>
       \`).join('');
       el.querySelectorAll('.session-item').forEach((node) => {
         node.onclick = () => {
           activeIdx = Number(node.dataset.idx);
-          selectedPricing = DATA.sessions[activeIdx].pricingKey;
+          selectedPricing = '';
+          activeCatFilter = 'all';
           render();
         };
       });
     }
 
-    function renderPricingSelect() {
+    function renderPricingSelect(s) {
       const sel = document.getElementById('pricingSelect');
-      sel.innerHTML = Object.entries(DATA.pricing).map(([k, v]) =>
-        \`<option value="\${k}" \${k === selectedPricing ? 'selected' : ''}>\${v.label} ($\${v.inputPer1M}/M in)</option>\`
+      const asLogged = s.usageSource === 'measured' ? 'Price: as logged (' + escapeHtml(s.model) + ')' : 'Price: ' + escapeHtml(DATA.pricing[s.pricingKey].label);
+      sel.innerHTML = \`<option value="">\${asLogged}</option>\` + Object.entries(DATA.pricing).map(([k, v]) =>
+        \`<option value="\${escapeHtml(k)}" \${k === selectedPricing ? 'selected' : ''}>\${escapeHtml(v.label)} ($\${v.inputPer1M}/M in)</option>\`
       ).join('');
       sel.onchange = () => {
         selectedPricing = sel.value;
@@ -421,17 +475,16 @@ export function renderDashboardHtml(initialPayload) {
       };
     }
 
-    function renderTimeline(timeline) {
-      if (!timeline.length) return '<div style="color:var(--muted);font-size:13px;">No turn data.</div>';
+    function renderChart(points, opts) {
+      if (!points.length) return '<div style="color:var(--muted);font-size:13px;">No turn data.</div>';
       const w = 560, h = 210, pad = 34;
-      const maxY = Math.max(...timeline.map((t) => t.cumulativeTokens), 1000);
-      const pts = timeline.map((t, i) => {
-        const x = pad + (timeline.length === 1 ? (w - 2 * pad) / 2 : (i / (timeline.length - 1)) * (w - 2 * pad));
-        const y = h - pad - (t.cumulativeTokens / maxY) * (h - 2 * pad);
-        return { x, y, ...t };
-      });
+      const maxY = Math.max(...points.map((p) => p.y), 1000);
+      const xAt = (i) => pad + (points.length === 1 ? (w - 2 * pad) / 2 : (i / (points.length - 1)) * (w - 2 * pad));
+      const pts = points.map((p, i) => ({ ...p, x: xAt(i), y: h - pad - (p.y / maxY) * (h - 2 * pad) }));
       const poly = pts.map((p) => \`\${p.x.toFixed(1)},\${p.y.toFixed(1)}\`).join(' ');
       const area = \`\${pts[0].x.toFixed(1)},\${h - pad} \${poly} \${pts[pts.length - 1].x.toFixed(1)},\${h - pad}\`;
+      const step = Math.max(1, Math.ceil(pts.length / 12));
+      const dots = pts.length <= 60;
       return \`
         <svg viewBox="0 0 \${w} \${h}" style="width:100%;height:auto;">
           <defs>
@@ -441,53 +494,68 @@ export function renderDashboardHtml(initialPayload) {
             </linearGradient>
           </defs>
           <line x1="\${pad}" y1="\${h - pad}" x2="\${w - pad}" y2="\${h - pad}" stroke="#1f2a3d" />
+          \${(opts.marks || []).map((m) => \`<line x1="\${xAt(m.index).toFixed(1)}" y1="\${pad - 8}" x2="\${xAt(m.index).toFixed(1)}" y2="\${h - pad}" stroke="#f472b6" stroke-dasharray="4 3"><title>\${escapeHtml(m.title)}</title></line>\`).join('')}
           <polygon points="\${area}" fill="url(#gArea)" />
-          <polyline fill="none" stroke="#38bdf8" stroke-width="2.5" points="\${poly}" />
-          \${pts.map((p) => \`
-            <circle cx="\${p.x}" cy="\${p.y}" r="4.5" fill="#38bdf8" stroke="#0b0f17" stroke-width="1.5">
-              <title>Turn \${p.turn}: \${fmt(p.cumulativeTokens)} cumulative tokens (+\${fmt(p.addedTokens)})</title>
-            </circle>
-            <text x="\${p.x}" y="\${h - 12}" text-anchor="middle" fill="#94a3b8" font-size="11" font-family="monospace">T\${p.turn}</text>
+          <polyline fill="none" stroke="#38bdf8" stroke-width="2" points="\${poly}" />
+          \${pts.map((p, i) => \`
+            \${dots ? \`<circle cx="\${p.x}" cy="\${p.y}" r="4" fill="#38bdf8" stroke="#0b0f17" stroke-width="1.5"><title>\${escapeHtml(p.title)}</title></circle>\` : \`<rect x="\${(p.x - 2).toFixed(1)}" y="\${pad}" width="4" height="\${h - 2 * pad}" fill="transparent"><title>\${escapeHtml(p.title)}</title></rect>\`}
+            \${i % step === 0 || i === pts.length - 1 ? \`<text x="\${p.x}" y="\${h - 12}" text-anchor="middle" fill="#94a3b8" font-size="11" font-family="monospace">\${escapeHtml(p.label)}</text>\` : ''}
           \`).join('')}
-          <text x="\${pad}" y="16" fill="#94a3b8" font-size="11" font-family="monospace">Peak: \${fmt(maxY)} tokens</text>
+          <text x="\${pad}" y="16" fill="#94a3b8" font-size="11" font-family="monospace">\${escapeHtml(opts.caption)}: \${fmt(maxY)} tokens</text>
         </svg>
       \`;
     }
 
-    function escapeHtml(s) {
-      return String(s || '').replace(/[&<>"']/g, (m) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));
+    function renderTimeline(s) {
+      const title = document.getElementById('timelineTitle');
+      if (s.usageSource === 'measured' && s.contextSeries.length > 1) {
+        title.innerHTML = 'Context Size per API Call ' + tag(true);
+        const indexOf = (call) => {
+          let best = 0;
+          s.contextSeries.forEach((p, i) => { if (p.call <= call) best = i; });
+          return best;
+        };
+        const marks = s.compactionMarks.map((m) => ({ index: indexOf(m.call), title: 'Compaction' + (m.preTokens ? ' at ' + fmt(m.preTokens) + ' tokens' : '') }));
+        return renderChart(s.contextSeries.map((p) => ({ y: p.context, label: '#' + p.call, title: \`API call #\${p.call} (turn \${p.turn}): \${fmt(p.context)} tokens in context\` })), { caption: 'Peak', marks });
+      }
+      title.innerHTML = 'Turn-by-Turn Context Growth ' + tag(false);
+      return renderChart(s.timeline.map((t) => ({ y: t.cumulativeTokens, label: 'T' + t.turn, title: \`Turn \${t.turn}: \${fmt(t.cumulativeTokens)} cumulative tokens (+\${fmt(t.addedTokens)})\` })), { caption: 'Total' });
     }
 
     function render() {
       const s = DATA.sessions[activeIdx];
-      if (!selectedPricing) selectedPricing = s.pricingKey;
+      const measured = s.usageSource === 'measured';
       renderSidebar();
-      renderPricingSelect();
+      renderPricingSelect(s);
 
       document.getElementById('sessionTitle').textContent = s.name;
-      document.getElementById('sessionPath').textContent = \`\${s.filePath} · \${s.turnCount} turns · model: \${s.model}\`;
+      document.getElementById('sessionPath').textContent =
+        \`\${s.filePath} · \${s.turnCount} prompt\${s.turnCount === 1 ? '' : 's'} · \${fmt(s.apiCalls)} API calls · model: \${s.model}\${s.isDemo ? ' · demo data' : ''}\`;
 
-      const { cost, save } = calcCost(s, selectedPricing);
+      const { cost, save, diag } = costFor(s);
+      const fixes = s.diagnostics.filter((d) => d.severity !== 'info');
+      const peakSub = s.contextWindow ? \`of a \${fmt(s.contextWindow)}-token window\` : s.compactions ? \`compacted \${s.compactions}x\` : \`across \${fmt(s.apiCalls)} API calls\`;
+      const costSub = s.loggedCostUsd != null && !selectedPricing ? \`Claude Code's own tally: \${usd(s.loggedCostUsd)} (incl. subagents)\` : \`Save ~\${usd(save)} by fixing the items below\`;
       document.getElementById('kpiGrid').innerHTML = \`
         <div class="kpi">
-          <div class="kpi-label">Context Peak Size</div>
-          <div class="kpi-val">\${fmt(s.totalTokens)}</div>
-          <div class="kpi-sub">tokens across \${s.events.length} events</div>
+          <div class="kpi-label">Context Peak Size \${tag(measured)}</div>
+          <div class="kpi-val">\${fmt(s.peakContextTokens)}</div>
+          <div class="kpi-sub">tokens, \${escapeHtml(peakSub)}</div>
         </div>
         <div class="kpi">
-          <div class="kpi-label">Estimated Waste</div>
-          <div class="kpi-val" style="color:\${s.wastePct > 30 ? '#ef4444' : '#f59e0b'}">\${s.wastePct}%</div>
-          <div class="kpi-sub">~\${fmt(s.estimatedWasteTokens)} avoidable tokens</div>
+          <div class="kpi-label">Avoidable Tokens \${tag(false)}</div>
+          <div class="kpi-val" style="color:\${s.wastePct > 30 ? '#ef4444' : s.wastePct > 10 ? '#f59e0b' : '#10b981'}">\${s.wastePct}%</div>
+          <div class="kpi-sub">~\${fmt(s.estimatedWasteTokens)} of \${fmt(s.totalTokens)} tokens added</div>
         </div>
         <div class="kpi">
-          <div class="kpi-label">Est. Session Cost</div>
-          <div class="kpi-val">$\${cost}</div>
-          <div class="kpi-sub">Save ~$\${save} by pruning bloat</div>
+          <div class="kpi-label">Session Cost \${tag(measured)}</div>
+          <div class="kpi-val">\${usd(cost)}</div>
+          <div class="kpi-sub">\${escapeHtml(costSub)}</div>
         </div>
         <div class="kpi">
           <div class="kpi-label">Context Health</div>
-          <div class="kpi-val" style="color:\${gradeColor(s.grade)}">\${s.grade} (\${s.healthScore}/100)</div>
-          <div class="kpi-sub">\${s.diagnostics.length} bloat issues found</div>
+          <div class="kpi-val" style="color:\${gradeColor(s.grade)}">\${escapeHtml(s.grade)} (\${s.healthScore}/100)</div>
+          <div class="kpi-sub">\${fixes.length} fix\${fixes.length === 1 ? '' : 'es'} suggested</div>
         </div>
       \`;
 
@@ -495,55 +563,65 @@ export function renderDashboardHtml(initialPayload) {
       const cats = Object.entries(s.byCategory).filter(([, v]) => v.tokens > 0).sort((a, b) => b[1].tokens - a[1].tokens);
       document.getElementById('flameBar').innerHTML = cats.map(([k, v]) => {
         const meta = DATA.categories[k];
-        return \`<div class="flame-seg" style="width:\${Math.max(v.pct, 2)}%;background:\${meta.color}" title="\${meta.label}: \${fmt(v.tokens)} tokens (\${v.pct}%)">\${v.pct >= 8 ? meta.short + ' ' + v.pct + '%' : ''}</div>\`;
+        return \`<div class="flame-seg" data-cat="\${k}" style="width:\${Math.max(v.pct, 2)}%;background:\${meta.color}" title="\${escapeHtml(meta.label)}: \${fmt(v.tokens)} tokens (\${v.pct}%)">\${v.pct >= 8 ? escapeHtml(meta.short) + ' ' + v.pct + '%' : ''}</div>\`;
       }).join('');
 
       document.getElementById('legend').innerHTML =
-        \`<span class="legend-item" data-cat="all" style="cursor:pointer;padding:2px 8px;border-radius:999px;border:1px solid \${activeCatFilter==='all'?'#38bdf8':'#1f2a3d'}">All (\${s.events.length})</span>\` +
+        \`<span class="legend-item" data-cat="all" style="cursor:pointer;padding:2px 8px;border-radius:999px;border:1px solid \${activeCatFilter==='all'?'#38bdf8':'#1f2a3d'}">All (\${fmt(s.events.length)})</span>\` +
         cats.map(([k, v]) => {
           const meta = DATA.categories[k];
           const on = activeCatFilter === k;
-          return \`<span class="legend-item" data-cat="\${k}" style="cursor:pointer;padding:2px 8px;border-radius:999px;border:1px solid \${on?'#38bdf8':'transparent'}"><span class="swatch" style="background:\${meta.color}"></span>\${meta.label}: <strong>\${fmt(v.tokens)}</strong> (\${v.pct}%)</span>\`;
+          return \`<span class="legend-item" data-cat="\${k}" style="cursor:pointer;padding:2px 8px;border-radius:999px;border:1px solid \${on?'#38bdf8':'transparent'}"><span class="swatch" style="background:\${meta.color}"></span>\${escapeHtml(meta.label)}: <strong>\${fmt(v.tokens)}</strong> (\${v.pct}%)</span>\`;
         }).join('');
 
-      document.querySelectorAll('#legend .legend-item[data-cat]').forEach((el) => {
+      document.querySelectorAll('#legend .legend-item[data-cat], #flameBar .flame-seg').forEach((el) => {
         el.onclick = () => {
           activeCatFilter = activeCatFilter === el.dataset.cat ? 'all' : el.dataset.cat;
           render();
         };
       });
 
-      // Individual event blocks (filtered by selected category)
+      // Individual blocks (filtered by category; only the largest when there are many)
       const total = Math.max(s.totalTokens, 1);
       const inspector = document.getElementById('inspector');
       inspector.style.display = 'none';
-      document.getElementById('flameEvents').innerHTML = s.events
-        .map((ev, idx) => ({ ev, idx }))
-        .filter(({ ev }) => activeCatFilter === 'all' || ev.category === activeCatFilter)
-        .map(({ ev, idx }) => {
-          const meta = DATA.categories[ev.category] || DATA.categories.tool_output;
-          const pct = Math.max(3, Math.min(48, (ev.tokens / total) * 180));
-          return \`<div class="ev-block" data-ev="\${idx}" style="flex: 0 1 \${pct.toFixed(1)}%;background:\${meta.color}" title="\${escapeHtml(ev.label)} — \${fmt(ev.tokens)} tokens">T\${ev.turn} · \${escapeHtml(ev.label)} (\${fmt(ev.tokens)})</div>\`;
-        }).join('');
+      let items = s.events.map((ev, idx) => ({ ev, idx })).filter(({ ev }) => activeCatFilter === 'all' || ev.category === activeCatFilter);
+      const matching = items.length;
+      if (items.length > MAX_BLOCKS) {
+        items = [...items].sort((a, b) => b.ev.tokens - a.ev.tokens).slice(0, MAX_BLOCKS).sort((a, b) => a.idx - b.idx);
+      }
+      document.getElementById('flameNote').textContent = matching > MAX_BLOCKS ? \`Showing the \${MAX_BLOCKS} largest of \${fmt(matching)} items, in session order.\` : '';
+      document.getElementById('flameEvents').innerHTML = items.map(({ ev, idx }) => {
+        const meta = DATA.categories[ev.category] || DATA.categories.tool_output;
+        const pct = Math.max(3, Math.min(48, (ev.tokens / total) * 180));
+        return \`<div class="ev-block" data-ev="\${idx}" style="flex: 0 1 \${pct.toFixed(1)}%;background:\${meta.color}" title="\${escapeHtml(ev.label)} · \${fmt(ev.tokens)} tokens">T\${ev.turn} · \${escapeHtml(ev.label)} (\${fmt(ev.tokens)})</div>\`;
+      }).join('');
 
       document.querySelectorAll('.ev-block').forEach((el) => {
         el.onclick = () => {
           const ev = s.events[Number(el.dataset.ev)];
           inspector.style.display = 'block';
-          inspector.innerHTML = \`<strong>[Turn \${ev.turn}] \${escapeHtml(ev.label)}</strong> · \${fmt(ev.tokens)} tokens (\${fmt(ev.chars)} chars)<br/><span style="color:#94a3b8">\${escapeHtml(ev.snippet || '(no preview)')}</span>\`;
+          inspector.innerHTML = \`<strong>[Turn \${ev.turn}] \${escapeHtml(ev.label)}</strong> \${tag(Boolean(ev.measured))} · \${fmt(ev.tokens)} tokens\` +
+            (ev.carriedCalls ? \` · carried through \${fmt(ev.carriedCalls)} later API calls (\${fmt(ev.resentTokens)} tokens re-sent)\` : '') +
+            (ev.fileRef ? \`<br/><span style="color:#94a3b8">file: \${escapeHtml(ev.fileRef)}</span>\` : '') +
+            \`<br/><span style="color:#94a3b8">\${escapeHtml(ev.snippet || '(no preview)')}</span>\`;
         };
       });
 
-      document.getElementById('timelineChart').innerHTML = renderTimeline(s.timeline);
+      document.getElementById('timelineChart').innerHTML = renderTimeline(s);
 
       document.getElementById('diagnosticsList').innerHTML = s.diagnostics.length
-        ? s.diagnostics.map((d) => \`
-            <div class="diag-item \${d.severity}">
+        ? s.diagnostics.map((d) => {
+            const sv = diag(d);
+            const line = d.severity === 'info' ? '' : \`<div class="diag-waste">\${sv != null ? 'Save ~' + usd(sv) + ' · ' : ''}\${fmt(d.wastedTokens)} tokens in context\${d.resentTokens ? ' · ' + fmt(d.resentTokens) + ' re-sent' : ''}</div>\`;
+            return \`
+            <div class="diag-item \${escapeHtml(d.severity)}">
               <div class="diag-title">\${escapeHtml(d.title)}</div>
-              <div class="diag-waste">~\${fmt(d.wastedTokens)} wasted tokens</div>
-              <div class="diag-fix">\${escapeHtml(d.fix)}</div>
-            </div>
-          \`).join('')
+              \${line}
+              <div class="diag-detail">\${escapeHtml(d.detail || '')}</div>
+              <div class="diag-fix">\${richText(d.fix)}</div>
+            </div>\`;
+          }).join('')
         : '<div style="color:#10b981;font-size:13px;">Clean session! No major context bloat detected.</div>';
 
       document.getElementById('hogsTable').innerHTML = s.topHogs.map((h) => {
@@ -551,9 +629,10 @@ export function renderDashboardHtml(initialPayload) {
         return \`
           <tr>
             <td class="num" style="text-align:left">T\${h.turn}</td>
-            <td><span class="swatch" style="display:inline-block;vertical-align:middle;margin-right:6px;background:\${meta.color}"></span>\${meta.short}</td>
+            <td><span class="swatch" style="display:inline-block;vertical-align:middle;margin-right:6px;background:\${meta.color}"></span>\${escapeHtml(meta.short)}</td>
             <td>\${escapeHtml(h.label)}</td>
             <td class="num">\${fmt(h.tokens)}</td>
+            <td class="num">\${fmt(h.resentTokens)}</td>
             <td class="num">\${h.pct}%</td>
           </tr>
         \`;
@@ -562,13 +641,13 @@ export function renderDashboardHtml(initialPayload) {
       document.getElementById('exportBtn').onclick = () => {
         const md = [
           \`## Context-Xray Report: \${s.name}\`,
-          \`- **Context Peak:** \${fmt(s.totalTokens)} tokens (\${s.turnCount} turns)\`,
-          \`- **Estimated Waste:** \${s.wastePct}% (~\${fmt(s.estimatedWasteTokens)} tokens)\`,
-          \`- **Estimated Cost:** $\${cost} (Potential savings: ~$\${save})\`,
-          \`- **Health Grade:** \${s.grade} (\${s.healthScore}/100)\`,
+          \`- **Peak context:** \${fmt(s.peakContextTokens)} tokens (\${s.usageSource}), \${fmt(s.apiCalls)} API calls, \${s.turnCount} prompts\`,
+          \`- **Avoidable:** \${s.wastePct}% of tokens added (~\${fmt(s.estimatedWasteTokens)} tokens)\`,
+          \`- **Cost:** \${usd(cost)} (\${s.usageSource}); potential savings ~\${usd(save)}\`,
+          \`- **Health grade:** \${s.grade} (\${s.healthScore}/100)\`,
           '',
-          '### Top Bloat Issues',
-          ...s.diagnostics.map((d) => \`- **\${d.title}** (~\${fmt(d.wastedTokens)} tok): \${d.fix}\`),
+          '### Fixes',
+          ...s.diagnostics.map((d) => \`- **\${d.title}**\${diag(d) != null ? \` (save ~\${usd(diag(d))})\` : ''}: \${d.fix}\`),
         ].join('\\n');
         navigator.clipboard?.writeText(md);
         const btn = document.getElementById('exportBtn');
@@ -577,8 +656,10 @@ export function renderDashboardHtml(initialPayload) {
       };
     }
 
-    render();
+    if (DATA.sessions.length) render();
+    else document.getElementById('sessionTitle').textContent = 'No sessions to show';
   </script>
 </body>
-</html>`;
+</html>
+`;
 }
