@@ -1,152 +1,124 @@
 #!/usr/bin/env node
-import http from 'node:http';
-import { exec } from 'node:child_process';
 import fs from 'node:fs';
-import { discoverLocalSessions, parseTranscriptFile, buildDemoSessions } from '../src/parsers.mjs';
-import { analyzeSession, CATEGORY_META } from '../src/analyzer.mjs';
-import { renderDashboardHtml } from '../src/ui.mjs';
+import path from 'node:path';
+import { parseArgs, HELP, UsageError } from '../src/cli.mjs';
+import { discoverLocalSessions, findTranscripts, parseTranscriptFile, buildDemoSessions, defaultRoots } from '../src/parsers.mjs';
+import { analyzeSession } from '../src/analyzer.mjs';
+import { renderTerminalReport, tildify, usd } from '../src/report.mjs';
+import { applyIgnoreRules } from '../src/fix-ignore.mjs';
+import { startDashboard } from '../src/server.mjs';
 
-const args = process.argv.slice(2);
-const flags = {
-  demo: args.includes('--demo'),
-  cli: args.includes('--cli'),
-  json: args.includes('--json'),
-  noOpen: args.includes('--no-open'),
-  fixIgnore: args.includes('--fix-ignore'),
-  help: args.includes('--help') || args.includes('-h'),
-  port: 4319,
-  file: null,
+const pkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+
+function fail(message, code = 1) {
+  console.error(`context-xray: ${message}`);
+  process.exit(code);
+}
+
+let opts;
+try {
+  opts = parseArgs(process.argv.slice(2));
+} catch (err) {
+  if (err instanceof UsageError) fail(`${err.message}\nRun "npx @glassboxlab/context-xray --help" for usage.`, 2);
+  throw err;
+}
+
+if (opts.help) {
+  console.log(HELP);
+  process.exit(0);
+}
+if (opts.version) {
+  console.log(pkg.version);
+  process.exit(0);
+}
+
+// Progress and notices go to stderr so --json output stays parseable.
+const note = (msg) => {
+  if (!opts.json) console.error(msg);
 };
 
-for (let i = 0; i < args.length; i++) {
-  if (args[i] === '--port' && args[i + 1]) flags.port = Number(args[i + 1]) || 4319;
-  if (args[i] === '--file' && args[i + 1]) flags.file = args[i + 1];
-}
-
-if (flags.help) {
-  console.log(`
-context-xray — Local flamegraph & token-burn profiler for AI coding agents
-
-Usage:
-  npx @glassboxlab/context-xray                    Auto-scan ~/.claude, ~/.codex, ~/.gemini & open dashboard
-  npx @glassboxlab/context-xray --demo             Launch dashboard with realistic sample sessions
-  npx @glassboxlab/context-xray --file <path>      Inspect a specific JSONL session transcript
-  npx @glassboxlab/context-xray --cli              Print terminal summary (no browser server)
-  npx @glassboxlab/context-xray --json             Output full JSON analysis to stdout
-  npx @glassboxlab/context-xray --fix-ignore       Create/update .claudeignore & .cursorignore to block lockfiles/builds
-  npx @glassboxlab/context-xray --port 4319        Custom local port (default: 4319)
-  npx @glassboxlab/context-xray --no-open          Start server without auto-opening browser
-`);
+if (opts.fixIgnore) {
+  let changes;
+  try {
+    changes = applyIgnoreRules(process.cwd(), { dryRun: opts.dryRun });
+  } catch (err) {
+    fail(err.message);
+  }
+  for (const c of changes) {
+    const rel = path.relative(process.cwd(), c.file) || c.file;
+    if (!c.added.length) console.log(`${rel}: already has all context-xray rules`);
+    else console.log(`${opts.dryRun ? 'Would add' : c.created ? 'Created' : 'Updated'} ${rel} (+${c.added.length}): ${c.added.join(', ')}`);
+  }
+  if (opts.dryRun) console.log('Dry run: nothing was written.');
   process.exit(0);
 }
 
-if (flags.fixIgnore) {
-  const rules = [
-    '# Added by context-xray to prevent accidental context bloat',
-    'package-lock.json',
-    'yarn.lock',
-    'pnpm-lock.yaml',
-    'Cargo.lock',
-    'poetry.lock',
-    'dist/',
-    'build/',
-    '.next/',
-    'coverage/',
-    '*.min.js',
-    '*.map',
-  ];
-  for (const fname of ['.claudeignore', '.cursorignore']) {
-    const existing = fs.existsSync(fname) ? fs.readFileSync(fname, 'utf8') : '';
-    const toAdd = rules.filter((r) => !existing.includes(r));
-    if (toAdd.length) {
-      const prefix = existing && !existing.endsWith('\n') ? '\n' : '';
-      fs.writeFileSync(fname, existing + prefix + toAdd.join('\n') + '\n');
-      console.log(`Updated ${fname} (+${toAdd.length} bloat-prevention rules)`);
-    } else {
-      console.log(`${fname} already contains all context-xray rules.`);
+function loadSessions() {
+  if (opts.demo) return { sessions: buildDemoSessions(), demo: true };
+  if (opts.file) {
+    let stat;
+    try {
+      stat = fs.statSync(opts.file);
+    } catch {
+      fail(`File not found: ${opts.file}`);
     }
-  }
-  process.exit(0);
-}
-
-let rawSessions = [];
-if (flags.demo) {
-  rawSessions = buildDemoSessions();
-} else if (flags.file) {
-  if (!fs.existsSync(flags.file) || !fs.statSync(flags.file).isFile()) {
-    console.error(`Error: File not found: ${flags.file}`);
-    process.exit(1);
-  }
-  rawSessions = [parseTranscriptFile(flags.file)];
-} else {
-  rawSessions = discoverLocalSessions(15);
-  if (rawSessions.length === 0) {
-    console.log('No local Claude Code / Codex / Antigravity JSONL sessions found. Falling back to --demo mode.');
-    rawSessions = buildDemoSessions();
-  }
-}
-
-const analyzed = rawSessions.map((s) => analyzeSession(s));
-
-if (flags.json) {
-  console.log(JSON.stringify(analyzed, null, 2));
-  process.exit(0);
-}
-
-if (flags.cli) {
-  for (const s of analyzed.slice(0, 5)) {
-    console.log(`\n══════════════════════════════════════════════════════════════`);
-    console.log(`  ${s.name}  [${s.source}]  Grade: ${s.grade} (${s.healthScore}/100)`);
-    console.log(`  Peak: ${s.totalTokens.toLocaleString()} tok | Waste: ${s.wastePct}% (~${s.estimatedWasteTokens.toLocaleString()} tok) | Est: $${s.estimatedCostUsd}`);
-    console.log(`──────────────────────────────────────────────────────────────`);
-    for (const [k, v] of Object.entries(s.byCategory)) {
-      if (v.tokens === 0) continue;
-      const bar = '█'.repeat(Math.max(1, Math.round(v.pct / 3)));
-      console.log(`  ${CATEGORY_META[k].short.padEnd(10)} ${bar.padEnd(34)} ${String(v.pct + '%').padStart(6)} (${v.tokens.toLocaleString()} tok)`);
-    }
-    if (s.diagnostics.length) {
-      console.log(`  Top Bloat Fixes:`);
-      for (const d of s.diagnostics.slice(0, 3)) {
-        console.log(`   • ${d.title} (~${d.wastedTokens.toLocaleString()} tok)`);
-        console.log(`     → ${d.fix}`);
+    if (stat.isFile()) {
+      try {
+        return { sessions: [parseTranscriptFile(opts.file)] };
+      } catch (err) {
+        fail(`Could not read ${opts.file}: ${err.message}`);
       }
     }
+    if (!stat.isDirectory()) fail(`File not found: ${opts.file}`);
+    const files = findTranscripts({ roots: [opts.file], includeSubagents: opts.subagents });
+    if (!files.length) fail(`No .jsonl transcripts found in ${opts.file}`);
+    const errors = [];
+    const sessions = discoverLocalSessions(opts.limit, { files, errors });
+    reportErrors(errors);
+    if (!sessions.length) fail(`None of the transcripts in ${opts.file} could be analyzed`);
+    return { sessions };
   }
-  process.exit(0);
+
+  const files = findTranscripts({ includeSubagents: opts.subagents });
+  if (!files.length) {
+    note('No Claude Code, Codex or Antigravity transcripts found in:');
+    for (const r of defaultRoots()) note(`  ${tildify(r)}`);
+    note('Showing the demo sessions instead. Point at a transcript with --file <path>.\n');
+    return { sessions: buildDemoSessions(), demo: true };
+  }
+  note(`Found ${files.length} transcript${files.length === 1 ? '' : 's'}; analyzing the newest ${Math.min(opts.limit, files.length)}...`);
+  const errors = [];
+  const sessions = discoverLocalSessions(opts.limit, { files, errors });
+  reportErrors(errors);
+  if (!sessions.length) fail('Found transcripts, but none could be analyzed. Please open an issue with the agent and version you use.');
+  return { sessions };
 }
 
-const html = renderDashboardHtml(analyzed);
-const server = http.createServer((req, res) => {
-  // Only answer requests addressed to this machine by name, so a web page cannot read transcripts through DNS rebinding.
-  if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(req.headers.host || '')) {
-    res.writeHead(403, { 'Content-Type': 'text/plain' });
-    res.end('forbidden');
-    return;
-  }
-  if (req.url === '/api/sessions') {
-    res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify(analyzed));
-    return;
-  }
-  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-  res.end(html);
-});
+function reportErrors(errors) {
+  if (!errors.length) return;
+  note(`Skipped ${errors.length} file${errors.length === 1 ? '' : 's'} that could not be read:`);
+  for (const e of errors.slice(0, 3)) note(`  ${tildify(e.path)}: ${e.message}`);
+}
 
-server.on('error', (err) => {
-  if (err.code === 'EADDRINUSE') {
-    console.error(`Error: port ${flags.port} is already in use. Try --port <another port>.`);
-  } else {
-    console.error(`Error: ${err.message}`);
-  }
-  process.exit(1);
-});
+const { sessions, demo } = loadSessions();
+const reports = sessions.map((s) => analyzeSession(s, opts.model));
 
-server.listen(flags.port, '127.0.0.1', () => {
-  const url = `http://127.0.0.1:${flags.port}`;
-  console.log(`\n  Context-Xray running at ${url}`);
-  console.log(`  Loaded ${analyzed.length} session(s) · 100% local · Press Ctrl+C to stop.\n`);
-  if (!flags.noOpen) {
-    const cmd = process.platform === 'darwin' ? `open "${url}"` : process.platform === 'win32' ? `start "${url}"` : `xdg-open "${url}"`;
-    exec(cmd);
-  }
-});
+if (opts.json) {
+  process.stdout.write(JSON.stringify(reports, null, 2) + '\n');
+} else if (opts.cli) {
+  const color = !opts.noColor && !process.env.NO_COLOR && Boolean(process.stdout.isTTY);
+  process.stdout.write(renderTerminalReport(reports, { color }));
+  if (demo) note('This was demo data. Run without --demo to analyze your own sessions.');
+} else {
+  startDashboard(reports, { port: opts.port, open: !opts.noOpen }).then(
+    (url) => {
+      const save = reports.reduce((a, s) => a + s.potentialSavingsUsd, 0);
+      console.log(`\n  context-xray is running at ${url}`);
+      console.log(`  ${reports.length} session${reports.length === 1 ? '' : 's'}${demo ? ' (demo data)' : ''} · ~${usd(save)} avoidable · 100% local · Ctrl+C to stop\n`);
+    },
+    (err) => {
+      if (err.code === 'EADDRINUSE') fail(`port ${opts.port} is already in use. Try --port <another port>.`);
+      fail(err.message);
+    }
+  );
+}

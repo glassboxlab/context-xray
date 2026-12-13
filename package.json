@@ -1,6 +1,6 @@
 {
   "name": "@glassboxlab/context-xray",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Local flamegraph & token-burn profiler for Claude Code, Codex and Antigravity sessions. Zero dependencies, 100% local.",
   "type": "module",
   "bin": {
