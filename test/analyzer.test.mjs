@@ -120,11 +120,15 @@ test('a pricing override reprices measured usage at one rate', () => {
 
 test('model ids resolve to the right pricing row', () => {
   const cases = {
+    'claude-opus-5-6': 'claude-opus-5-6',
+    'claude-opus-5-6[1m]': 'claude-opus-5-6',
     'claude-opus-5-5': 'claude-opus-5-5',
     'claude-opus-5-5[1m]': 'claude-opus-5-5',
     'claude-opus-4-6': 'claude-opus-4-6',
     'claude-opus-4-7': 'claude-opus-4-6',
     'claude-opus-4-1-20250805': 'claude-opus-4-1',
+    'claude-sonnet-5-6': 'claude-sonnet-5-6',
+    'anthropic/claude-sonnet-5.6': 'claude-sonnet-5-6',
     'claude-sonnet-5-5': 'claude-sonnet-5-5',
     'claude-sonnet-5[1m]': 'claude-sonnet-5',
     'claude-sonnet-4-5-20250929': 'claude-sonnet-4-6',
